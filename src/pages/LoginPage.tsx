@@ -147,24 +147,29 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-canvas-bg p-6">
-      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-canvas-border bg-canvas-surface shadow-xl">
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-canvas-bg px-4 py-8 sm:px-6">
+      <div className="relative w-full max-w-[960px] overflow-hidden rounded-3xl border border-canvas-border bg-canvas-surface shadow-[0_24px_80px_rgb(15_23_42/0.12)] lg:grid lg:grid-cols-[0.9fr_1.1fr]">
         {/* Header */}
-        <div className="bg-canvas-sidebar px-8 py-7 text-white">
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-canvas-primary text-xl font-bold shadow-md">
-            C
+        <div className="flex flex-col justify-between bg-canvas-sidebar px-7 py-8 text-white sm:px-10 sm:py-10">
+          <div>
+          <div className="mb-8 flex h-12 w-12 items-center justify-center rounded-[15px] bg-canvas-primary text-sm font-bold tracking-tight shadow-[0_8px_20px_rgb(194_65_63/0.28)]">
+            CD
           </div>
-          <h1 className="text-2xl font-bold tracking-tight">Canvas Desktop</h1>
-          <p className="mt-1 text-sm text-gray-300">
-            Sign in to any school's Canvas LMS using the mobile app OAuth2 flow — even when manual API tokens are disabled.
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-300">Canvas Desktop</p>
+          <h1 className="mt-4 max-w-sm text-3xl font-semibold leading-tight tracking-[-0.03em] sm:text-4xl">Your courses, in one focused workspace.</h1>
+          <p className="mt-4 max-w-sm text-sm leading-6 text-slate-300">
+            Connect to your school Canvas account and keep assignments, grades, messages, and deadlines close at hand.
           </p>
+          </div>
+          <div className="mt-12 hidden items-center gap-2 text-xs text-slate-400 lg:flex"><span className="h-2 w-2 rounded-full bg-emerald-400" />Secure local session</div>
         </div>
 
-        <div className="space-y-5 p-8">
+        <div className="space-y-5 px-7 py-8 sm:px-10 sm:py-10">
+          <div className="mb-7"><h2 className="text-xl font-semibold tracking-tight">Connect your school</h2><p className="mt-1.5 text-sm text-canvas-muted">Use your school's Canvas URL to start.</p></div>
           {/* School Domain */}
           <div>
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-canvas-muted">
-              School Canvas Base URL
+            <label className="mb-2 block text-xs font-semibold text-canvas-text">
+              School Canvas URL
             </label>
             <div className="flex gap-2">
               <input
@@ -175,13 +180,13 @@ export const LoginPage: React.FC = () => {
                 }}
                 onKeyDown={(e) => e.key === "Enter" && handleVerify()}
                 placeholder="canvas.ust.hk or school.instructure.com"
-                className="flex-1 rounded-lg border border-canvas-border bg-canvas-bg px-3.5 py-2.5 text-sm text-canvas-text outline-none transition focus:border-canvas-primary"
+                className="min-w-0 flex-1 rounded-xl border border-canvas-border bg-canvas-bg px-3.5 py-3 text-sm text-canvas-text outline-none transition focus:border-canvas-primary"
               />
               <button
                 type="button"
                 onClick={handleVerify}
                 disabled={verifying}
-                className="rounded-lg border border-canvas-border bg-canvas-surface-alt px-3.5 text-xs font-semibold text-canvas-text transition hover:bg-canvas-border/50 disabled:opacity-60"
+                className="rounded-xl border border-canvas-border bg-canvas-surface-alt px-3.5 text-xs font-semibold text-canvas-text transition hover:bg-canvas-border/50 disabled:opacity-60"
               >
                 {verifying ? <Loader2 size={15} className="animate-spin" /> : "Check"}
               </button>
@@ -190,8 +195,8 @@ export const LoginPage: React.FC = () => {
 
           {/* Mobile Client Profile */}
           <div>
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-canvas-muted">
-              Mobile OAuth Client Profile
+            <label className="mb-2 block text-xs font-semibold text-canvas-text">
+              Sign-in profile
             </label>
             <div className="grid grid-cols-2 gap-2">
               {(["android", "ios"] as MobilePlatform[]).map((p) => (
@@ -202,11 +207,11 @@ export const LoginPage: React.FC = () => {
                     setPlatform(p);
                     setVerifyInfo(null);
                   }}
-                  className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                  className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
                     platform === p
                       ? "border-canvas-primary bg-canvas-primary/10 text-canvas-primary"
                       : "border-canvas-border bg-canvas-bg text-canvas-muted hover:text-canvas-text"
-                  }`}
+                    }`}
                 >
                   <Smartphone size={14} />
                   <span>{p === "android" ? "Android (candroid)" : "iOS (iCanvas)"}</span>
@@ -217,7 +222,7 @@ export const LoginPage: React.FC = () => {
 
           {/* Verification Badge */}
           {verifyInfo?.authorized && (
-            <div className="flex items-start gap-2.5 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-xs text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
+            <div className="flex items-start gap-2.5 rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-xs text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
               <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
               <div>
                 <div className="font-semibold">School verified for Mobile OAuth2</div>
@@ -230,7 +235,7 @@ export const LoginPage: React.FC = () => {
 
           {/* OAuth Status Banner */}
           {oauthStatus && (
-            <div className="flex items-center gap-2.5 rounded-lg border border-blue-300 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-900 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200">
+            <div className="flex items-center gap-2.5 rounded-xl border border-blue-300 bg-blue-50 px-3.5 py-3 text-xs text-blue-900 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200">
               <Loader2 size={15} className="shrink-0 animate-spin" />
               <span>{oauthStatus}</span>
             </div>
@@ -238,7 +243,7 @@ export const LoginPage: React.FC = () => {
 
           {/* Error Banner */}
           {displayedError && (
-            <div className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+            <div className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-3 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
               {displayedError}
             </div>
           )}
@@ -248,7 +253,7 @@ export const LoginPage: React.FC = () => {
             type="button"
             onClick={handleStartOAuth}
             disabled={launching || verifying}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-canvas-primary px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-canvas-primary-hover disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-canvas-primary px-4 py-3.5 text-sm font-semibold text-white shadow-[0_8px_20px_rgb(194_65_63/0.2)] transition hover:bg-canvas-primary-hover disabled:opacity-60"
           >
             {launching ? (
               <>
@@ -263,16 +268,16 @@ export const LoginPage: React.FC = () => {
             )}
           </button>
 
-          <p className="text-center text-[11px] text-canvas-muted">
+          <p className="text-center text-[11px] leading-5 text-canvas-muted">
             Opens your school's official SSO login window. Tokens are stored securely in Windows Credential Manager.
           </p>
 
           {/* Manual Token Fallback */}
-          <div className="border-t border-canvas-border pt-4">
+          <div className="border-t border-canvas-border pt-5">
             <button
               type="button"
               onClick={() => setShowManual(!showManual)}
-              className="flex w-full items-center justify-between text-xs font-medium text-canvas-muted hover:text-canvas-text"
+                className="flex w-full items-center justify-between text-xs font-medium text-canvas-muted transition hover:text-canvas-text"
             >
               <span className="flex items-center gap-1.5">
                 <KeyRound size={13} />
@@ -288,12 +293,12 @@ export const LoginPage: React.FC = () => {
                   value={manualToken}
                   onChange={(e) => setManualToken(e.target.value)}
                   placeholder="Paste Canvas access token (e.g. 2694~...)"
-                  className="w-full rounded-lg border border-canvas-border bg-canvas-bg px-3.5 py-2 text-sm outline-none focus:border-canvas-primary"
+                  className="w-full rounded-xl border border-canvas-border bg-canvas-bg px-3.5 py-2.5 text-sm outline-none transition focus:border-canvas-primary"
                 />
                 <button
                   type="submit"
                   disabled={manualLoading}
-                  className="flex w-full items-center justify-center gap-2 rounded-lg border border-canvas-border bg-canvas-surface-alt px-4 py-2 text-xs font-semibold hover:bg-canvas-border/50 disabled:opacity-60"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-canvas-border bg-canvas-surface-alt px-4 py-2.5 text-xs font-semibold transition hover:bg-canvas-border/50 disabled:opacity-60"
                 >
                   {manualLoading && <Loader2 size={14} className="animate-spin" />}
                   Connect with Token

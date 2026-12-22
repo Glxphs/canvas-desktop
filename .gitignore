@@ -3,3 +3,12 @@ dist/
 src-tauri/target/
 .vite/
 *.log
+
+# Built by scripts/build-whisper.ps1
+src-tauri/binaries/
+
+# Test output
+test-results/
+
+# Saved course pages used by local parser tests; not ours to share
+comp-course-websites/

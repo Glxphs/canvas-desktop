@@ -1,4 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { LiveTranscriptState, Transcript } from "./transcript";
+import type { SlideAlignment, SlideDeckInput } from "./slideSync";
 import type {
   AccountRecord,
   CanvasAssignment,
@@ -11,6 +14,7 @@ import type {
   CanvasFolder,
   CanvasGroup,
   CanvasModule,
+  CanvasModuleItem,
   CanvasPage,
   CanvasQuiz,
   CanvasSubmission,
@@ -26,6 +30,8 @@ import type {
   QuizQuestion,
   QuizSubmission,
   RecipientOption,
+  SiteCredentialSummary,
+  ExternalPageResponse,
   TodoItem,
 } from "@/types/canvas";
 
@@ -75,17 +81,229 @@ export const authApi = {
     invoke<AccountRecord[]>("sign_out", { accountId }),
   openAuthenticatedWindow: (url: string, title?: string) =>
     invoke<void>("open_authenticated_window", { url, title: title ?? null }),
+  openAppWindow: (route: string, title?: string) =>
+    invoke<void>("open_app_window", { route, title: title ?? null }),
 };
 
+// ---------------- HKUST lecture videos (rvcmedia) ----------------
+
+let activeVideoSignIn: Promise<void> | null = null;
+let lastVideoSignInOkAt = 0;
+
+/**
+ * Signs in to rvcmedia (hidden window, shown only if HKUST needs user login).
+ * Deduplicated across concurrent players and awaits `listen()` before invoking
+ * Rust so fast silent SSO completions never drop the ready event.
+ */
+function signInToVideos(forceInteractive = false): Promise<void> {
+  if (activeVideoSignIn && !forceInteractive) {
+    return activeVideoSignIn;
+  }
+
+  let run!: Promise<void>;
+  run = (async () => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let unlistenFn: (() => void) | null = null;
+    let resolveDone!: () => void;
+    let rejectDone!: (err: Error) => void;
+
+    const done = new Promise<void>((resolve, reject) => {
+      resolveDone = resolve;
+      rejectDone = reject;
+    });
+
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (unlistenFn) {
+        const fn = unlistenFn;
+        unlistenFn = null;
+        fn();
+      }
+      if (err) {
+        rejectDone(err);
+      } else {
+        lastVideoSignInOkAt = Date.now();
+        resolveDone();
+      }
+    };
+
+    try {
+      timer = setTimeout(() => {
+        finish(new Error("Sign-in to HKUST videos timed out."));
+      }, 5 * 60_000);
+
+      // Await listener registration BEFORE triggering the backend sign-in window.
+      unlistenFn = await listen<boolean>("video-session-ready", (e) => {
+        if (e.payload) finish();
+        else finish(new Error("Sign-in to HKUST videos did not complete."));
+      });
+
+      await invoke<void>("sign_in_video_service", { forceInteractive });
+      await done;
+    } catch (err) {
+      finish(err instanceof Error ? err : new Error(String(err)));
+      throw err;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+      if (unlistenFn) unlistenFn();
+      if (activeVideoSignIn === run) activeVideoSignIn = null;
+    }
+  })();
+
+  if (!forceInteractive) {
+    activeVideoSignIn = run;
+  }
+  return run;
+}
+
+/** Runs `call`; if rvcmedia needs a login, signs in (deduplicated) and retries cleanly. */
+async function withVideoSignIn<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (e) {
+    if (!String(e).includes("VIDEO_SIGNIN_REQUIRED")) throw e;
+    // If another concurrent call just completed sign-in moments ago, try once before opening a window.
+    if (Date.now() - lastVideoSignInOkAt < 4000 && !activeVideoSignIn) {
+      try {
+        return await call();
+      } catch (e2) {
+        if (!String(e2).includes("VIDEO_SIGNIN_REQUIRED")) throw e2;
+      }
+    }
+    await signInToVideos(false);
+    try {
+      return await call();
+    } catch (e3) {
+      if (String(e3).includes("VIDEO_SIGNIN_REQUIRED")) {
+        throw new Error(
+          "RVC sign-in required. Click \"Sign in to RVC\" to refresh your HKUST video session."
+        );
+      }
+      throw e3;
+    }
+  }
+}
+
+export const videoApi = {
+  /** Current HLS URL for a recording (cached briefly; pass `forceRefresh` after expiry). */
+  resolveStream: (path: string, forceRefresh = false) =>
+    withVideoSignIn(() =>
+      invoke<string>("resolve_video_stream", { path, forceRefresh })
+    ),
+  /** Opens the RVC sign-in window directly to refresh an expired/broken HKUST video session. */
+  signIn: (forceInteractive = true) => signInToVideos(forceInteractive),
+  /** Saves a recording as MP4 (or .ts if conversion is unavailable); returns the saved path. */
+  download: (path: string, destPath: string, progressId: string) =>
+    withVideoSignIn(() =>
+      invoke<string>("download_lecture_video", { path, destPath, progressId })
+    ),
+  /** Speech models for transcription and whether each is downloaded. */
+  transcriptionModels: () => invoke<TranscriptionModel[]>("list_transcription_models"),
+  /** The saved transcript of a recording, if one was made. */
+  getTranscript: (path: string) =>
+    invoke<Transcript | null>("get_lecture_transcript", { path }),
+  /** Transcribes a recording; progress arrives as `transcribe:progress` for `jobId`. */
+  transcribe: (path: string, model: string, language: string, jobId: string) =>
+    withVideoSignIn(() =>
+      invoke<Transcript>("transcribe_lecture", { path, model, language, jobId })
+    ),
+  /** Snapshot of an active or cached live transcription session for `path`. */
+  getLiveTranscriptState: (path: string) =>
+    invoke<LiveTranscriptState | null>("get_live_transcribe_state", { path }),
+  /** Starts real-time chunked transcription around `cursorSecs`, continuing in background. */
+  startLiveTranscribe: (
+    path: string,
+    model: string,
+    language: string,
+    cursorSecs: number,
+    forceRestart = false
+  ) =>
+    withVideoSignIn(() =>
+      invoke<LiveTranscriptState>("start_live_transcribe", {
+        path,
+        model,
+        language,
+        cursorSecs,
+        forceRestart,
+      })
+    ),
+  /** Re-prioritizes live transcription when the user plays or seeks. */
+  updateLiveCursor: (path: string, cursorSecs: number) =>
+    invoke<void>("update_live_transcribe_cursor", { path, cursorSecs }),
+  /** Stops or detaches a tab from live transcription. */
+  stopLiveTranscribe: (path: string, force = true) =>
+    invoke<void>("stop_live_transcribe", { path, force }),
+};
+
+export const slideSyncApi = {
+  /** Sends low-res grayscale slide rasters + text to Rust for CV & BM25 indexing. */
+  indexDeck: (deck: SlideDeckInput) => invoke<number>("index_slide_deck", { deck }),
+  /** Loads an active or cached slide alignment for `(videoPath, deckId)`. */
+  getCachedAlignment: (videoPath: string, deckId: string) =>
+    invoke<SlideAlignment | null>("get_cached_slide_alignment", { videoPath, deckId }),
+  /** Starts real-time lecture-to-slide matching prioritized around `cursorSecs`. */
+  start: (
+    videoPath: string,
+    deckId: string,
+    cursorSecs: number,
+    forceRestart = false
+  ) =>
+    withVideoSignIn(() =>
+      invoke<SlideAlignment>("start_slide_sync", {
+        videoPath,
+        deckId,
+        cursorSecs,
+        forceRestart,
+      })
+    ),
+  /** Re-prioritizes slide matching when the user seeks. */
+  updateCursor: (videoPath: string, deckId: string, cursorSecs: number) =>
+    invoke<void>("update_slide_sync_cursor", { videoPath, deckId, cursorSecs }),
+  /** Stops an active slide matching session. */
+  stop: (videoPath: string, deckId: string) =>
+    invoke<void>("stop_slide_sync", { videoPath, deckId }),
+};
+
+export interface TranscriptionModel {
+  id: string;
+  label: string;
+  size: number;
+  downloaded: boolean;
+}
+
+export interface TranscribeProgress {
+  id: string;
+  stage: "model" | "audio" | "converting" | "transcribing";
+  percent: number | null;
+}
+
 // ---------------- Notifications & Settings ----------------
+
+export const NOTIFICATIONS_LIMIT = 200;
+export const NOTIFICATIONS_QUERY_KEY = ["notifications", NOTIFICATIONS_LIMIT] as const;
 
 export const notifApi = {
   pollNow: () => invoke<NotificationItem[]>("poll_now"),
   sendTest: () => invoke<void>("send_test_notification"),
-  list: (limit = 100) => invoke<NotificationItem[]>("get_notifications", { limit }),
+  sendCustom: (title: string, body: string) =>
+    invoke<void>("send_custom_notification", { title, body }),
+  list: (limit = NOTIFICATIONS_LIMIT) =>
+    invoke<NotificationItem[]>("get_notifications", { limit }),
   markRead: (id: string) => invoke<void>("mark_notification_read", { id }),
-  markAllRead: () => invoke<void>("mark_all_notifications_read"),
-  clearAll: () => invoke<void>("clear_notifications"),
+  markAllRead: (expectedAccountId?: string) =>
+    invoke<void>("mark_all_notifications_read", {
+      expectedAccountId: expectedAccountId ?? null,
+    }),
+  clearAll: (expectedAccountId?: string) =>
+    invoke<void>("clear_notifications", {
+      expectedAccountId: expectedAccountId ?? null,
+    }),
   getSettings: () => invoke<NotificationSettings>("get_settings"),
   updateSettings: (settings: NotificationSettings) =>
     invoke<NotificationSettings>("update_settings", { settings }),
@@ -184,6 +402,11 @@ export const canvasApi = {
       ["include[]", "content_details"],
       ["per_page", "50"],
     ]),
+  getModuleItems: (courseId: number, moduleId: number) =>
+    canvasGetAllPages<CanvasModuleItem>(
+      `/api/v1/courses/${courseId}/modules/${moduleId}/items`,
+      [["per_page", "100"]]
+    ),
 
   // Assignments & Submissions
   getAssignmentGroups: (courseId: number) =>
@@ -192,6 +415,7 @@ export const canvasApi = {
       [
         ["include[]", "assignments"],
         ["include[]", "submission"],
+        ["include[]", "score_statistics"],
         ["per_page", "50"],
       ]
     ),
@@ -199,6 +423,7 @@ export const canvasApi = {
     canvasGetAllPages<CanvasAssignment>(`/api/v1/courses/${courseId}/assignments`, [
       ["include[]", "submission"],
       ["include[]", "rubric_assessment"],
+      ["include[]", "score_statistics"],
       ["per_page", "100"],
     ]),
   getAssignment: (courseId: number, assignmentId: number) =>
@@ -208,6 +433,7 @@ export const canvasApi = {
       [
         ["include[]", "submission"],
         ["include[]", "rubric_assessment"],
+        ["include[]", "score_statistics"],
       ]
     ),
   getSubmission: (courseId: number, assignmentId: number) =>
@@ -219,6 +445,17 @@ export const canvasApi = {
         ["include[]", "rubric_assessment"],
         ["include[]", "submission_history"],
       ]
+    ),
+  getRecentGradedSubmissions: (courseId: number, gradedSinceIso: string) =>
+    canvasGetAllPages<CanvasSubmission>(
+      `/api/v1/courses/${courseId}/students/submissions`,
+      [
+        ["student_ids[]", "self"],
+        ["include[]", "assignment"],
+        ["graded_since", gradedSinceIso],
+        ["per_page", "50"],
+      ],
+      3
     ),
   submitAssignment: (
     courseId: number,
@@ -275,10 +512,33 @@ export const canvasApi = {
       undefined,
       accessCode ? { access_code: accessCode } : {}
     ),
+  getQuizQuestions: (
+    courseId: number,
+    quizId: number,
+    quizSubmissionId?: number,
+    quizSubmissionAttempt?: number
+  ) => {
+    const q: QueryParam[] = [["per_page", "100"]];
+    if (quizSubmissionId != null) {
+      q.push(["quiz_submission_id", String(quizSubmissionId)]);
+    }
+    if (quizSubmissionAttempt != null) {
+      q.push(["quiz_submission_attempt", String(quizSubmissionAttempt)]);
+    }
+    return canvasGetAllPages<QuizQuestion>(
+      `/api/v1/courses/${courseId}/quizzes/${quizId}/questions`,
+      q,
+      4
+    );
+  },
   getQuizSubmissionQuestions: (quizSubmissionId: number) =>
     canvasRequest<{ quiz_submission_questions: QuizQuestion[] }>(
       "GET",
-      `/api/v1/quiz_submissions/${quizSubmissionId}/questions`
+      `/api/v1/quiz_submissions/${quizSubmissionId}/questions`,
+      [
+        ["include[]", "quiz_question"],
+        ["per_page", "100"],
+      ]
     ),
   answerQuizQuestions: (
     quizSubmissionId: number,
@@ -381,8 +641,69 @@ export const canvasApi = {
     if (searchTerm) q.push(["search_term", searchTerm]);
     return canvasGetAllPages<CanvasFile>(`/api/v1/courses/${courseId}/files`, q);
   },
+  getCourseFile: (courseId: number, fileId: number) =>
+    canvasRequest<CanvasFile>("GET", `/api/v1/courses/${courseId}/files/${fileId}`),
+  getFile: (fileId: number) =>
+    canvasRequest<CanvasFile>("GET", `/api/v1/files/${fileId}`),
+  getFileByUrl: (apiUrl: string) =>
+    canvasRequest<CanvasFile>("GET", apiUrl),
   downloadFile: (fileUrl: string, destPath: string, progressId: string) =>
     invoke<string>("download_file", { fileUrl, destPath, progressId }),
+  downloadToSubfolder: (params: {
+    fileUrl: string;
+    rootDir: string;
+    subfolder: string;
+    fileName: string;
+    progressId: string;
+    skipExisting: boolean;
+  }) =>
+    invoke<{ status: "downloaded" | "skipped"; path: string }>(
+      "download_to_subfolder",
+      params
+    ),
+  openFileWithSystemApp: (params: {
+    fileUrl: string;
+    fileId: number;
+    fileName: string;
+    progressId: string;
+  }) => invoke<string>("open_file_with_system_app", params),
+  revealInFolder: (path: string) => invoke<void>("reveal_in_folder", { path }),
+  openFolder: (path: string) => invoke<void>("open_folder", { path }),
+  /** Saves PDF bytes as the user's annotated copy; returns the file path. */
+  saveAnnotatedPdf: (
+    bytes: Uint8Array,
+    meta: { accountId: string; courseId: string; itemKey: string; fileName: string }
+  ) =>
+    invoke<string>("save_annotated_pdf", bytes, {
+      headers: {
+        // Header values must be ASCII; JSON \u escapes keep non-Latin names intact
+        "x-annotation-meta": JSON.stringify(meta).replace(
+          /[\u007f-\uffff]/g,
+          (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`
+        ),
+      },
+    }),
+  deleteAnnotatedPdf: (path: string) => invoke<void>("delete_annotated_pdf", { path }),
+  checkFilesExist: (paths: string[]) =>
+    invoke<Record<string, boolean>>("check_files_exist", { paths }),
+  writeTextFile: (destPath: string, content: string) =>
+    invoke<string>("write_text_file", { destPath, content }),
+  writeTextToSubfolder: (params: {
+    rootDir: string;
+    subfolder: string;
+    fileName: string;
+    content: string;
+    skipExisting: boolean;
+  }) =>
+    invoke<{ status: "downloaded" | "skipped"; path: string }>(
+      "write_text_to_subfolder",
+      params
+    ),
+  removeSyncedFiles: (rootDir: string, filePaths: string[]) =>
+    invoke<{ removed: number; failed: number }>("remove_synced_files", {
+      rootDir,
+      filePaths,
+    }),
   uploadUserFile: (filePath: string, progressId: string, parentFolderPath?: string) =>
     invoke<CanvasFile>("upload_user_file", {
       filePath,
@@ -500,4 +821,53 @@ export const canvasApi = {
     if (context) q.push(["context", context]);
     return canvasRequest<RecipientOption[]>("GET", "/api/v1/search/recipients", q);
   },
+};
+
+// ---------------- External Course Website API ----------------
+
+export const externalSiteApi = {
+  saveCredential: (host: string, username: string, password: string) =>
+    invoke<SiteCredentialSummary>("save_site_credential", {
+      host,
+      username,
+      password,
+    }),
+  listCredentials: () => invoke<SiteCredentialSummary[]>("list_site_credentials"),
+  deleteCredential: (host: string) =>
+    invoke<void>("delete_site_credential", { host }),
+  fetchPage: (url: string) =>
+    invoke<ExternalPageResponse>("fetch_external_page", { url }),
+  downloadFile: (fileUrl: string, destPath: string, progressId: string) =>
+    invoke<string>("download_external_file", {
+      fileUrl,
+      destPath,
+      progressId,
+    }),
+  downloadToSubfolder: (
+    fileUrl: string,
+    rootDir: string,
+    subfolder: string,
+    fileName: string,
+    progressId: string,
+    skipExisting = true,
+    maxBytes: number | null = null
+  ) =>
+    invoke<{ status: "downloaded" | "skipped" | "too_large"; path: string }>(
+      "download_external_to_subfolder",
+      {
+        fileUrl,
+        rootDir,
+        subfolder,
+        fileName,
+        progressId,
+        skipExisting,
+        maxBytes,
+      }
+    ),
+  openFileWithSystemApp: (fileUrl: string, fileName: string, progressId: string) =>
+    invoke<string>("open_external_file_with_system_app", {
+      fileUrl,
+      fileName,
+      progressId,
+    }),
 };

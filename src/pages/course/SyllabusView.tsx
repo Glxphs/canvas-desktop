@@ -5,7 +5,7 @@ import { canvasApi } from "@/lib/canvasApi";
 import { formatDateShort } from "@/lib/format";
 import type { CanvasCourse } from "@/types/canvas";
 import { CanvasHtmlRenderer } from "@/components/common/CanvasHtmlRenderer";
-import { Spinner } from "@/components/common/StateViews";
+import { ErrorBanner, ListSkeleton } from "@/components/common/StateViews";
 
 export const SyllabusView: React.FC = () => {
   const { courseId } = useParams<{ courseId: string }>();
@@ -23,39 +23,52 @@ export const SyllabusView: React.FC = () => {
     .sort((a, b) => (a.due_at ?? "9999").localeCompare(b.due_at ?? "9999"));
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 p-6">
-      <div className="rounded-xl border border-canvas-border bg-canvas-surface p-6">
-        <h2 className="mb-4 text-xl font-bold">Course Syllabus</h2>
+    <div className="flex h-full min-h-0 flex-col overflow-y-auto">
+      <div className="mx-auto w-full max-w-4xl px-6 py-6">
+        <h2 className="mb-3 text-[20px] font-semibold tracking-tight text-canvas-text">Course syllabus</h2>
         {course.syllabus_body ? (
           <CanvasHtmlRenderer html={course.syllabus_body} />
         ) : (
-          <p className="text-sm italic text-canvas-muted">No syllabus content has been posted.</p>
+          <p className="text-[13px] italic text-canvas-muted">
+            No syllabus content has been posted.
+          </p>
         )}
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-canvas-border bg-canvas-surface">
-        <div className="border-b border-canvas-border bg-canvas-surface-alt px-5 py-3 text-sm font-bold">
-          Course Summary
+      <div className="border-t border-canvas-border">
+        <div className="linear-group-head">
+          <span>Course summary</span>
+          <span className="gh-count">{sorted.length}</span>
         </div>
         {assignmentsQ.isLoading ? (
-          <Spinner />
-        ) : (
-          <div className="divide-y divide-canvas-border">
-            {sorted.map((a) => (
-              <button
-                key={a.id}
-                onClick={() => navigate(`/courses/${cid}/assignments/${a.id}`)}
-                className="flex w-full items-center justify-between px-5 py-3 text-left text-sm hover:bg-canvas-surface-alt"
-              >
-                <span className="truncate font-medium text-blue-600 dark:text-blue-400">
-                  {a.name}
-                </span>
-                <span className="ml-4 shrink-0 text-xs text-canvas-muted">
-                  Due {formatDateShort(a.due_at)}
-                </span>
-              </button>
-            ))}
+          <ListSkeleton rows={5} />
+        ) : assignmentsQ.isError ? (
+          <div className="p-4">
+            <ErrorBanner error={assignmentsQ.error} onRetry={() => assignmentsQ.refetch()} />
           </div>
+        ) : sorted.length === 0 ? (
+          <p className="px-4 py-6 text-[13px] text-canvas-muted">
+            No dated assignments posted yet.
+          </p>
+        ) : (
+          sorted.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => navigate(`/courses/${cid}/assignments/${a.id}`)}
+              className="linear-row"
+            >
+              <span className="r-title text-[var(--accent-text)]">{a.name}</span>
+              <span className="ml-auto flex shrink-0 items-center gap-4">
+                <span className="r-date min-w-[100px] text-right">
+                  {formatDateShort(a.due_at)}
+                </span>
+                <span className="w-[62px] text-right text-[12px] text-canvas-secondary tabular-nums">
+                  {a.points_possible != null ? `${a.points_possible} pts` : "—"}
+                </span>
+              </span>
+            </button>
+          ))
         )}
       </div>
     </div>

@@ -1,13 +1,40 @@
 import React, { useState } from "react";
 import { useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Search, Users } from "lucide-react";
+import { Search, Users, X } from "lucide-react";
 import { canvasApi } from "@/lib/canvasApi";
-import { EmptyState, ErrorBanner, Spinner } from "@/components/common/StateViews";
+import { formatPrivateUserName, isNameHidden } from "@/lib/privacy";
+import { useAppStore } from "@/store/useAppStore";
+import { InitialsAvatar, LabelPill } from "@/components/common/LinearGlyphs";
+import { EmptyState, ErrorBanner, ListSkeleton } from "@/components/common/StateViews";
+
+function formatEnrollmentRole(raw?: string): { label: string; color: string } {
+  switch (raw) {
+    case "TeacherEnrollment":
+    case "Teacher":
+      return { label: "Instructor", color: "var(--accent)" };
+    case "TaEnrollment":
+    case "TA":
+      return { label: "TA", color: "var(--label-teal)" };
+    case "DesignerEnrollment":
+    case "Designer":
+      return { label: "Designer", color: "var(--label-purple)" };
+    case "ObserverEnrollment":
+    case "Observer":
+      return { label: "Observer", color: "var(--label-amber)" };
+    case "StudentEnrollment":
+    case "Student":
+      return { label: "Student", color: "var(--text-3)" };
+    default:
+      return { label: raw || "Member", color: "var(--text-3)" };
+  }
+}
 
 export const PeopleView: React.FC = () => {
   const { courseId } = useParams<{ courseId: string }>();
   const cid = Number(courseId);
+  const privacy = useAppStore((s) => s.privacy);
+  const hideName = isNameHidden(privacy);
   const [tab, setTab] = useState<"people" | "groups">("people");
   const [search, setSearch] = useState("");
 
@@ -28,94 +55,147 @@ export const PeopleView: React.FC = () => {
   );
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4 p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <h2 className="text-xl font-bold">People</h2>
-          <div className="flex rounded-lg border border-canvas-border bg-canvas-surface p-0.5 text-xs">
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="linear-fstrip justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <div className="linear-seg" role="group" aria-label="People view">
             <button
+              type="button"
+              aria-pressed={tab === "people"}
               onClick={() => setTab("people")}
-              className={`rounded-md px-3 py-1 font-medium ${
-                tab === "people" ? "bg-canvas-primary text-white" : "text-canvas-muted"
+              className={`linear-seg-tab h-[22px] text-[12px] ${
+                tab === "people" ? "active" : ""
               }`}
             >
               Roster
             </button>
             <button
+              type="button"
+              aria-pressed={tab === "groups"}
               onClick={() => setTab("groups")}
-              className={`rounded-md px-3 py-1 font-medium ${
-                tab === "groups" ? "bg-canvas-primary text-white" : "text-canvas-muted"
+              className={`linear-seg-tab h-[22px] text-[12px] ${
+                tab === "groups" ? "active" : ""
               }`}
             >
               Groups
             </button>
           </div>
+          <span className="tabular-nums">
+            {tab === "people"
+              ? `${people.length} ${people.length === 1 ? "person" : "people"}`
+              : `${(groupsQ.data ?? []).length} ${(groupsQ.data ?? []).length === 1 ? "group" : "groups"}`}
+          </span>
         </div>
 
         {tab === "people" && (
-          <div className="flex items-center gap-2 rounded-lg border border-canvas-border bg-canvas-surface px-2.5 py-1.5">
-            <Search size={14} className="text-canvas-muted" />
+          <div className="flex items-center gap-1.5 rounded-md border border-canvas-border bg-[var(--bg-surface)] px-2 py-1">
+            <Search size={12} className="text-canvas-muted" />
             <input
+              aria-label="Filter roster"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search people..."
-              className="w-44 bg-transparent text-xs outline-none"
+              placeholder="Filter roster…"
+              className="w-40 bg-transparent text-[12px] text-canvas-text outline-none placeholder:text-canvas-muted"
             />
+            {search && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setSearch("")}
+                className="text-canvas-muted hover:text-canvas-text"
+              >
+                <X size={12} />
+              </button>
+            )}
           </div>
         )}
       </div>
 
-      {tab === "people" ? (
-        peopleQ.isLoading ? (
-          <Spinner label="Loading roster..." />
-        ) : peopleQ.isError ? (
-          <ErrorBanner error={peopleQ.error} />
-        ) : people.length === 0 ? (
-          <EmptyState icon={<Users size={32} />} title="No people found" />
-        ) : (
-          <div className="divide-y divide-canvas-border overflow-hidden rounded-xl border border-canvas-border bg-canvas-surface">
-            {people.map((u) => (
-              <div key={u.id} className="flex items-center justify-between px-4 py-3">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-canvas-surface-alt text-xs font-semibold">
-                    {u.avatar_url ? (
-                      <img src={u.avatar_url} alt={u.name} className="h-full w-full object-cover" />
-                    ) : (
-                      u.name.slice(0, 2).toUpperCase()
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {tab === "people" ? (
+          peopleQ.isLoading ? (
+            <ListSkeleton rows={8} />
+          ) : peopleQ.isError ? (
+            <div className="p-6">
+              <ErrorBanner error={peopleQ.error} onRetry={() => peopleQ.refetch()} />
+            </div>
+          ) : people.length === 0 ? (
+            <EmptyState
+              icon={<Users size={28} />}
+              title={q ? "No matching people" : "No people found"}
+              description={
+                q ? "Try a different name or clear your search filter." : undefined
+              }
+              action={
+                q ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    className="linear-ghost-btn bordered"
+                  >
+                    Clear search
+                  </button>
+                ) : undefined
+              }
+            />
+          ) : (
+            people.map((u) => {
+              const displayName = formatPrivateUserName(privacy, u.name);
+              const role = formatEnrollmentRole(
+                u.enrollments?.[0]?.role ?? u.enrollments?.[0]?.type
+              );
+              return (
+                <div key={u.id} className="linear-row min-h-[48px] py-2">
+                  <InitialsAvatar
+                    name={hideName ? "P" : displayName}
+                    avatarUrl={hideName ? undefined : u.avatar_url}
+                    color="#4a63b8"
+                    size={28}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13.5px] font-medium text-canvas-text">
+                      {displayName}
+                    </div>
+                    {!hideName && u.email && (
+                      <div className="truncate text-[12px] text-canvas-muted">
+                        {u.email}
+                      </div>
                     )}
                   </div>
-                  <div>
-                    <div className="text-sm font-semibold">{u.name}</div>
-                    {u.email && <div className="text-xs text-canvas-muted">{u.email}</div>}
-                  </div>
+                  <LabelPill color={role.color} label={role.label} />
                 </div>
-                <span className="rounded bg-canvas-surface-alt px-2 py-0.5 text-[11px] font-medium text-canvas-muted">
-                  {u.enrollments?.[0]?.role ?? u.enrollments?.[0]?.type ?? "Member"}
-                </span>
-              </div>
-            ))}
+              );
+            })
+          )
+        ) : groupsQ.isLoading ? (
+          <ListSkeleton rows={5} />
+        ) : groupsQ.isError ? (
+          <div className="p-6">
+            <ErrorBanner error={groupsQ.error} onRetry={() => groupsQ.refetch()} />
           </div>
-        )
-      ) : groupsQ.isLoading ? (
-        <Spinner />
-      ) : (groupsQ.data ?? []).length === 0 ? (
-        <EmptyState title="No groups" description="There are no student groups in this course." />
-      ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {groupsQ.data!.map((g) => (
-            <div
-              key={g.id}
-              className="rounded-xl border border-canvas-border bg-canvas-surface p-4"
-            >
-              <div className="font-bold">{g.name}</div>
-              {g.description && (
-                <p className="mt-1 text-xs text-canvas-muted">{g.description}</p>
-              )}
-              <div className="mt-2 text-xs text-canvas-muted">{g.members_count} members</div>
+        ) : (groupsQ.data ?? []).length === 0 ? (
+          <EmptyState
+            title="No groups"
+            description="There are no student groups in this course."
+          />
+        ) : (
+          groupsQ.data!.map((g) => (
+            <div key={g.id} className="linear-row min-h-[52px] py-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="font-medium text-canvas-text">{g.name}</div>
+                {g.description && (
+                  <p className="mt-0.5 text-[12px] text-canvas-muted">
+                    {g.description}
+                  </p>
+                )}
+              </div>
+              <span className="text-[12px] text-canvas-muted tabular-nums">
+                {g.members_count} members
+              </span>
             </div>
-          ))}
-        </div>
-      )}
+          ))
+        )}
+      </div>
     </div>
   );
 };

@@ -19,16 +19,21 @@
         "minWidth": 960,
         "minHeight": 640,
         "resizable": true,
-        "center": true
+        "decorations": false,
+        "center": true,
+        "preventOverflow": true
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob: https: http://canvas-media.localhost canvas-media:; media-src 'self' blob: https: http://canvas-media.localhost canvas-media:; frame-src 'self' blob: https: http://canvas-media.localhost canvas-media:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost https: http://canvas-media.localhost"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; img-src 'self' data: blob: https: http://canvas-media.localhost canvas-media:; media-src 'self' blob: https: http://canvas-media.localhost canvas-media:; frame-src 'self' blob: https: http://canvas-media.localhost canvas-media:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost https: http://canvas-media.localhost"
     }
   },
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "Education",
+    "shortDescription": "Canvas courses, deadlines and files on your desktop",
+    "externalBin": ["binaries/whisper-cli", "binaries/whisper-server"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

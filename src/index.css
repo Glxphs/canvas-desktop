@@ -1,45 +1,230 @@
-@import "@fontsource/inter/400.css";
-@import "@fontsource/inter/500.css";
-@import "@fontsource/inter/600.css";
-@import "@fontsource/inter/700.css";
+@import "@fontsource/public-sans/400.css";
+@import "@fontsource/public-sans/500.css";
+@import "@fontsource/public-sans/600.css";
+@import "@fontsource/public-sans/700.css";
 @import "tailwindcss";
+/* Canvas/Bootstrap content uses `collapse` (e.g. "panel-collapse collapse in");
+   Tailwind's `.collapse { visibility: collapse }` would hide that text. */
+@source not inline("collapse");
+@import "./workspace.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --color-canvas-primary: #c2413f;
-  --color-canvas-primary-hover: #a93231;
-  --color-canvas-sidebar: #18212b;
-  --color-canvas-sidebar-hover: #273442;
+  --font-sans: "Public Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --color-canvas-primary: var(--accent);
+  --color-canvas-primary-hover: var(--accent-hover);
+  --color-canvas-sidebar: var(--bg-sidebar);
+  --color-canvas-sidebar-hover: var(--bg-hover);
   --color-canvas-bg: var(--bg-app);
   --color-canvas-surface: var(--bg-surface);
   --color-canvas-surface-alt: var(--bg-surface-alt);
-  --color-canvas-border: var(--border-color);
-  --color-canvas-text: var(--text-primary);
-  --color-canvas-muted: var(--text-muted);
+  --color-canvas-border: var(--border-hair);
+  --color-canvas-text: var(--text-1);
+  --color-canvas-secondary: var(--text-2);
+  --color-canvas-muted: var(--text-3);
 }
 
 :root {
-  --bg-app: #f6f7f9;
+  color-scheme: light;
+  /* Exam blue book: powder-blue cover (shell) */
+  --shell-titlebar: #c9d8f0;
+  --shell-bg: #dde7f6;
+  --shell-surface: #ebf1fb;
+  --shell-active: #ffffff;
+  --shell-hover: rgba(23, 43, 99, 0.07);
+  --shell-border: rgba(23, 43, 99, 0.11);
+  --shell-border-strong: rgba(23, 43, 99, 0.22);
+  --shell-text-1: #131d42;
+  --shell-text-2: #303f6b;
+  --shell-text-3: #4b5980;
+  --shell-accent: #1f3fa8;
+  --shell-accent-bg: rgba(31, 63, 168, 0.12);
+
+  /* Exam blue book: white pages (workspace) */
+  --bg-app: #edf2fa;
+  --bg-sidebar: #f5f8fd;
+  --bg-main: #ffffff;
   --bg-surface: #ffffff;
-  --bg-surface-alt: #f0f2f4;
-  --border-color: #dfe3e8;
-  --text-primary: #1b222c;
-  --text-muted: #667180;
-  --text-subtle: #8a94a3;
-  --focus-ring: #c2413f;
+  --bg-surface-alt: #f1f5fb;
+  --bg-group-head: rgba(247, 249, 253, 0.95);
+  --bg-hover: rgba(23, 43, 99, 0.045);
+  --bg-selected: rgba(31, 63, 168, 0.09);
+  --bg-seg: rgba(23, 43, 99, 0.055);
+  --bg-seg-active: #ffffff;
+  --bg-pill: rgba(23, 43, 99, 0.035);
+  --bg-badge: rgba(23, 43, 99, 0.075);
+  --border-hair: rgba(23, 43, 99, 0.11);
+  --border-strong: rgba(23, 43, 99, 0.21);
+  --text-1: #141a30;
+  --text-2: #3f4964;
+  --text-3: #5b6580;
+  --accent: #1f3fa8;
+  --accent-hover: #173188;
+  --accent-text: #1f3fa8;
+  --accent-tint: rgba(31, 63, 168, 0.09);
+  --margin-rule: rgba(200, 38, 46, 0.42);
+  --focus-ring: #1f3fa8;
+
+  /* Academic Semantic Status */
+  --status-urgent: #c8262e;
+  --status-urgent-text: #a51920;
+  --status-urgent-bg: rgba(200, 38, 46, 0.075);
+  --status-urgent-border: rgba(200, 38, 46, 0.30);
+  --status-progress: #c07a00;
+  --status-progress-text: #7f4d00;
+  --status-progress-bg: rgba(192, 122, 0, 0.10);
+  --status-progress-border: rgba(192, 122, 0, 0.34);
+  --status-todo: #6b7590;
+  --status-backlog: #8a93ab;
+  --status-done: #4a63b8;
+  --status-success: #2f7d43;
+  --status-success-text: #225f32;
+  --status-success-bg: rgba(47, 125, 67, 0.09);
+  --status-success-border: rgba(47, 125, 67, 0.30);
+  --bar-inactive: #d3daea;
+  --label-pink: #c9476b;
+  --label-teal: #147c8c;
+  --label-blue: #1d70b8;
+  --label-purple: #6b52b8;
+  --label-amber: #b87a14;
+
+  /* File Type Badges */
+  --file-pdf: #c8362e;
+  --file-pdf-text: #9c2119;
+  --file-pdf-bg: rgba(200, 54, 46, 0.08);
+  --file-video: #6d4bc4;
+  --file-video-text: #5333a8;
+  --file-video-bg: rgba(109, 75, 196, 0.09);
+  --file-audio: #b8326a;
+  --file-audio-text: #911d4f;
+  --file-audio-bg: rgba(184, 50, 106, 0.09);
+  --file-image: #147c8c;
+  --file-image-text: #0d5c69;
+  --file-image-bg: rgba(20, 124, 140, 0.09);
+  --file-slides: #b85d19;
+  --file-slides-text: #8f420a;
+  --file-slides-bg: rgba(184, 93, 25, 0.09);
+  --file-sheet: #1d7a46;
+  --file-sheet-text: #155c34;
+  --file-sheet-bg: rgba(29, 122, 70, 0.09);
+  --file-doc: #235fa8;
+  --file-doc-text: #194782;
+  --file-doc-bg: rgba(35, 95, 168, 0.09);
+  --file-code: #4250b5;
+  --file-code-text: #313d94;
+  --file-code-bg: rgba(66, 80, 181, 0.09);
+  --file-archive: #855e10;
+  --file-archive-text: #694806;
+  --file-archive-bg: rgba(133, 94, 16, 0.09);
+  --file-text: #525c78;
+  --file-text-text: #3b445e;
+  --file-text-bg: rgba(82, 92, 120, 0.08);
+
+  --scrollbar-thumb: rgba(23, 43, 99, 0.17);
+  --scrollbar-thumb-hover: rgba(23, 43, 99, 0.30);
+  --avatar-cutout: #ffffff;
 }
 
 .dark {
-  --bg-app: #10151c;
-  --bg-surface: #171e27;
-  --bg-surface-alt: #202a35;
-  --border-color: #2c3744;
-  --text-primary: #f3f5f7;
-  --text-muted: #a8b2bf;
-  --text-subtle: #7f8b99;
-  --focus-ring: #e27570;
+  color-scheme: dark;
+  /* Night cover (shell) */
+  --shell-titlebar: #0a0f1f;
+  --shell-bg: #111930;
+  --shell-surface: #18223f;
+  --shell-active: #25325c;
+  --shell-hover: rgba(196, 212, 255, 0.07);
+  --shell-border: rgba(196, 212, 255, 0.10);
+  --shell-border-strong: rgba(196, 212, 255, 0.19);
+  --shell-text-1: #edf1fc;
+  --shell-text-2: #bac5e2;
+  --shell-text-3: #8c99be;
+  --shell-accent: #9db6ff;
+  --shell-accent-bg: rgba(157, 182, 255, 0.16);
+
+  /* Night pages (workspace) */
+  --bg-app: #0b0e17;
+  --bg-sidebar: #121624;
+  --bg-main: #0f131e;
+  --bg-surface: #161b29;
+  --bg-surface-alt: #1d2333;
+  --bg-group-head: rgba(19, 24, 37, 0.95);
+  --bg-hover: rgba(196, 212, 255, 0.055);
+  --bg-selected: rgba(157, 182, 255, 0.14);
+  --bg-seg: rgba(196, 212, 255, 0.055);
+  --bg-seg-active: #2a3350;
+  --bg-pill: rgba(196, 212, 255, 0.04);
+  --bg-badge: rgba(196, 212, 255, 0.09);
+  --border-hair: rgba(196, 212, 255, 0.10);
+  --border-strong: rgba(196, 212, 255, 0.20);
+  --text-1: #eef1f9;
+  --text-2: #b8c0d4;
+  --text-3: #8b95ae;
+  --accent: #3d5fd0;
+  --accent-hover: #4e71e2;
+  --accent-text: #9db6ff;
+  --accent-tint: rgba(157, 182, 255, 0.14);
+  --margin-rule: rgba(255, 122, 122, 0.45);
+  --focus-ring: #9db6ff;
+
+  /* Academic Semantic Status (Dark) */
+  --status-urgent: #f26d6d;
+  --status-urgent-text: #ff9a96;
+  --status-urgent-bg: rgba(242, 109, 109, 0.14);
+  --status-urgent-border: rgba(242, 109, 109, 0.38);
+  --status-progress: #e5ab2f;
+  --status-progress-text: #f3c763;
+  --status-progress-bg: rgba(229, 171, 47, 0.14);
+  --status-progress-border: rgba(229, 171, 47, 0.38);
+  --status-todo: #8b95ae;
+  --status-backlog: #6b748c;
+  --status-done: #7f9bec;
+  --status-success: #6cc081;
+  --status-success-text: #8fd6a0;
+  --status-success-bg: rgba(108, 192, 129, 0.14);
+  --status-success-border: rgba(108, 192, 129, 0.36);
+  --bar-inactive: #343d57;
+  --label-pink: #f2789a;
+  --label-teal: #5cc4cf;
+  --label-blue: #60a5fa;
+  --label-purple: #a78bfa;
+  --label-amber: #f6c945;
+
+  /* File Type Badges (Dark) */
+  --file-pdf: #f27260;
+  --file-pdf-text: #fca89c;
+  --file-pdf-bg: rgba(242, 114, 96, 0.15);
+  --file-video: #a78bfa;
+  --file-video-text: #c4b5fd;
+  --file-video-bg: rgba(167, 139, 250, 0.15);
+  --file-audio: #f472b6;
+  --file-audio-text: #f9a8d4;
+  --file-audio-bg: rgba(244, 114, 182, 0.15);
+  --file-image: #5cc4cf;
+  --file-image-text: #90dbe3;
+  --file-image-bg: rgba(92, 196, 207, 0.15);
+  --file-slides: #fb923c;
+  --file-slides-text: #fdba74;
+  --file-slides-bg: rgba(251, 146, 60, 0.15);
+  --file-sheet: #4ade80;
+  --file-sheet-text: #86efac;
+  --file-sheet-bg: rgba(74, 222, 128, 0.15);
+  --file-doc: #60a5fa;
+  --file-doc-text: #93c5fd;
+  --file-doc-bg: rgba(96, 165, 250, 0.15);
+  --file-code: #818cf8;
+  --file-code-text: #b4bbf9;
+  --file-code-bg: rgba(129, 140, 248, 0.16);
+  --file-archive: #f2c94c;
+  --file-archive-text: #fde068;
+  --file-archive-bg: rgba(242, 201, 76, 0.15);
+  --file-text: #a0aac2;
+  --file-text-text: #cfd6e6;
+  --file-text-bg: rgba(160, 170, 194, 0.15);
+
+  --scrollbar-thumb: rgba(196, 212, 255, 0.13);
+  --scrollbar-thumb-hover: rgba(196, 212, 255, 0.24);
+  --avatar-cutout: #0f131e;
 }
 
 html,
@@ -47,25 +232,46 @@ body,
 #root {
   height: 100%;
   margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.overflow-auto,
+.overflow-y-auto,
+.overflow-x-auto {
+  overscroll-behavior: contain;
 }
 
 html {
-  font-family: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: "Public Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   background: var(--bg-app);
 }
 
 body {
-  color: var(--text-primary);
-  font-size: 14px;
+  background: var(--bg-app);
+  color: var(--text-1);
+  font-size: 13.5px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  caret-color: var(--accent);
 }
 
-button,
-input,
-textarea,
-select {
-  font: inherit;
+@layer base {
+  button:enabled,
+  select {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--accent);
+  }
+  :is(h1, h2, h3) {
+    text-wrap: balance;
+  }
 }
 
 button,
@@ -81,16 +287,29 @@ select {
   outline-offset: 2px;
 }
 
+/* A bare input inside a styled field: show focus on the field, not a second box in it */
+input.outline-none:focus-visible,
+textarea.outline-none:focus-visible {
+  outline: none;
+}
+
+:has(> input.outline-none:focus-visible),
+:has(> textarea.outline-none:focus-visible) {
+  border-color: var(--accent);
+}
+
+input[data-palette-input]:focus-visible {
+  outline: none;
+}
+
 ::selection {
-  background: color-mix(in srgb, var(--color-canvas-primary) 22%, transparent);
+  background: rgba(31, 63, 168, 0.20);
+  color: var(--text-1);
 }
 
-.surface-elevated {
-  box-shadow: 0 1px 2px rgb(15 23 42 / 0.04), 0 12px 30px rgb(15 23 42 / 0.06);
-}
-
-.dark .surface-elevated {
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.18), 0 14px 34px rgb(0 0 0 / 0.2);
+.dark ::selection {
+  background: rgba(157, 182, 255, 0.30);
+  color: var(--text-1);
 }
 
 .interactive-row {
@@ -110,58 +329,64 @@ select {
 
 /* Canvas rich HTML styling */
 .canvas-prose {
-  line-height: 1.65;
+  line-height: 1.68;
   word-wrap: break-word;
+  max-width: 72ch;
+  color: var(--text-1);
 }
-.canvas-prose h1 { font-size: 1.65rem; font-weight: 700; margin: 1.2rem 0 0.6rem; }
-.canvas-prose h2 { font-size: 1.35rem; font-weight: 600; margin: 1.1rem 0 0.5rem; }
-.canvas-prose h3 { font-size: 1.15rem; font-weight: 600; margin: 0.9rem 0 0.4rem; }
+.canvas-prose h1 { font-size: 1.5rem; font-weight: 700; margin: 1.25rem 0 0.6rem; letter-spacing: -0.02em; }
+.canvas-prose h2 { font-size: 1.25rem; font-weight: 600; margin: 1.1rem 0 0.45rem; letter-spacing: -0.015em; }
+.canvas-prose h3 { font-size: 0.9375rem; font-weight: 600; margin: 0.9rem 0 0.35rem; }
 .canvas-prose p { margin: 0.6rem 0; }
-.canvas-prose ul { list-style-type: disc; padding-left: 1.5rem; margin: 0.5rem 0; }
-.canvas-prose ol { list-style-type: decimal; padding-left: 1.5rem; margin: 0.5rem 0; }
-.canvas-prose li { margin: 0.2rem 0; }
-.canvas-prose a { color: #2563eb; text-decoration: underline; cursor: pointer; }
-.dark .canvas-prose a { color: #60a5fa; }
+.canvas-prose ul { list-style-type: disc; padding-left: 1.4rem; margin: 0.5rem 0; }
+.canvas-prose ol { list-style-type: decimal; padding-left: 1.4rem; margin: 0.5rem 0; }
+.canvas-prose li { margin: 0.22rem 0; }
+.canvas-prose a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .canvas-prose blockquote {
-  border-left: 3px solid var(--border-color);
+  border-left: 2px solid var(--border-strong);
   padding-left: 1rem;
-  color: var(--text-muted);
-  margin: 0.75rem 0;
+  color: var(--text-2);
+  margin: 0.8rem 0;
 }
 .canvas-prose pre {
   background: var(--bg-surface-alt);
-  border: 1px solid var(--border-color);
-  border-radius: 0.5rem;
-  padding: 0.75rem 1rem;
+  border: 1px solid var(--border-hair);
+  border-radius: 8px;
+  padding: 0.85rem 1.05rem;
   overflow-x: auto;
-  font-size: 0.875rem;
-  margin: 0.75rem 0;
+  font-size: 0.85rem;
+  margin: 0.8rem 0;
 }
 .canvas-prose code {
   background: var(--bg-surface-alt);
-  padding: 0.1rem 0.35rem;
-  border-radius: 0.25rem;
-  font-size: 0.875em;
+  border: 1px solid var(--border-hair);
+  padding: 0.1rem 0.38rem;
+  border-radius: 5px;
+  font-size: 0.86em;
 }
-.canvas-prose pre code { background: transparent; padding: 0; }
+.canvas-prose pre code { background: transparent; border: 0; padding: 0; }
 .canvas-prose table {
   border-collapse: collapse;
   width: 100%;
-  margin: 0.75rem 0;
-  font-size: 0.9rem;
+  margin: 0.8rem 0;
+  font-size: 0.875rem;
 }
 .canvas-prose th,
 .canvas-prose td {
-  border: 1px solid var(--border-color);
-  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--border-hair);
+  padding: 0.5rem 0.75rem;
   text-align: left;
 }
-.canvas-prose th { background: var(--bg-surface-alt); font-weight: 600; }
+.canvas-prose th { background: var(--bg-surface-alt); font-weight: 600; color: var(--text-2); }
 .canvas-prose img {
   max-width: 100%;
   height: auto;
-  border-radius: 0.375rem;
-  margin: 0.5rem 0;
+  border-radius: 8px;
+  margin: 0.6rem 0;
+}
+.canvas-prose a[data-ext-subpage-url] {
+  text-decoration-style: dashed;
+  text-underline-offset: 3px;
 }
 
 /* TipTap editor */
@@ -172,18 +397,18 @@ select {
 .ProseMirror p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   float: left;
-  color: var(--text-muted);
+  color: var(--text-3);
   pointer-events: none;
   height: 0;
 }
 
-/* Thin scrollbars */
+/* Subtle custom scrollbars */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--text-muted) 35%, transparent);
+  background: var(--scrollbar-thumb);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--text-muted) 55%, transparent);
+  background: var(--scrollbar-thumb-hover);
 }

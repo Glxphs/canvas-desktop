@@ -39,7 +39,7 @@ export function scoreToLetter(pct: number | null): string {
   return "F";
 }
 
-interface GradedEntry {
+export interface GradedEntry {
   id: number;
   score: number;
   possible: number;
@@ -47,7 +47,7 @@ interface GradedEntry {
   neverDrop: boolean;
 }
 
-function applyDropRules(
+export function applyDropRules(
   entries: GradedEntry[],
   dropLowest: number,
   dropHighest: number

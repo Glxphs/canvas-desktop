@@ -5,14 +5,38 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  HelpCircle,
   KeyRound,
   Loader2,
+  Moon,
   ShieldCheck,
   Smartphone,
+  Sun,
 } from "lucide-react";
+import { CanvasMark } from "@/components/layout/CanvasMark";
 import { authApi, notifApi } from "@/lib/canvasApi";
 import { useAppStore } from "@/store/useAppStore";
 import type { MobilePlatform, MobileVerifyResponse } from "@/types/canvas";
+
+function validateSchoolInput(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return "Enter your school's Canvas address (e.g. school.instructure.com).";
+  }
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (!parsed.hostname || !parsed.hostname.includes(".")) {
+      return "Enter a valid school domain (e.g. canvas.ust.hk or school.instructure.com).";
+    }
+    if (/\s/.test(trimmed)) {
+      return "Remove spaces from your school's Canvas address.";
+    }
+    return null;
+  } catch {
+    return "Enter a valid school domain (e.g. canvas.ust.hk or school.instructure.com).";
+  }
+}
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
@@ -23,6 +47,8 @@ export const LoginPage: React.FC = () => {
   const activeAccount = useAppStore((s) => s.activeAccount);
   const setActiveAccount = useAppStore((s) => s.setActiveAccount);
   const setAccounts = useAppStore((s) => s.setAccounts);
+  const theme = useAppStore((s) => s.theme);
+  const setTheme = useAppStore((s) => s.setTheme);
   const oauthStatus = useAppStore((s) => s.oauthStatus);
   const oauthError = useAppStore((s) => s.oauthError);
   const setOAuthStatus = useAppStore((s) => s.setOAuthStatus);
@@ -30,6 +56,7 @@ export const LoginPage: React.FC = () => {
 
   const [domain, setDomain] = useState("");
   const [platform, setPlatform] = useState<MobilePlatform>("android");
+  const [showTroubleshoot, setShowTroubleshoot] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [verifyInfo, setVerifyInfo] = useState<MobileVerifyResponse | null>(null);
@@ -39,14 +66,24 @@ export const LoginPage: React.FC = () => {
   const [manualToken, setManualToken] = useState("");
   const [manualLoading, setManualLoading] = useState(false);
 
-  // Redirect to dashboard when an account becomes active (unless explicitly adding another school)
+  const [darkSystem, setDarkSystem] = useState(
+    () => window.matchMedia("(prefers-color-scheme: dark)").matches
+  );
+  const isDark = theme === "dark" || (theme === "system" && darkSystem);
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const update = () => setDarkSystem(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
   useEffect(() => {
     if (activeAccount && !isAddingSchool) {
       navigate("/", { replace: true });
     }
   }, [activeAccount, isAddingSchool, navigate]);
 
-  // Race-proof fallback: poll backend OAuth state while waiting/exchanging
   useEffect(() => {
     if (!oauthStatus) return;
     let cancelled = false;
@@ -65,7 +102,7 @@ export const LoginPage: React.FC = () => {
           notifApi.pollNow().catch(() => {});
         } else if (state.status === "error") {
           setOAuthStatus(null);
-          setOAuthError(state.message || "OAuth sign-in failed.");
+          setOAuthError(state.message || "Sign-in did not complete. Please try again.");
         } else if (state.status === "idle") {
           setOAuthStatus(null);
         } else if (state.message) {
@@ -79,14 +116,23 @@ export const LoginPage: React.FC = () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [oauthStatus, navigate, queryClient, setAccounts, setActiveAccount, setOAuthError, setOAuthStatus]);
+  }, [
+    oauthStatus,
+    navigate,
+    queryClient,
+    setAccounts,
+    setActiveAccount,
+    setOAuthError,
+    setOAuthStatus,
+  ]);
 
   const handleVerify = async () => {
     setError(null);
     setOAuthError(null);
     setVerifyInfo(null);
-    if (!domain.trim()) {
-      setError("Enter your school's Canvas URL (e.g. canvas.ust.hk or school.instructure.com).");
+    const validationError = validateSchoolInput(domain);
+    if (validationError) {
+      setError(validationError);
       return;
     }
     setVerifying(true);
@@ -94,30 +140,44 @@ export const LoginPage: React.FC = () => {
       const res = await authApi.verifySchool(domain.trim(), platform);
       setVerifyInfo(res);
       if (!res.authorized) {
-        setError("This school domain was not authorized for Canvas mobile login.");
+        setError(
+          "This school address did not support the selected sign-in profile. Try switching profiles under Trouble signing in? or use an access token."
+        );
       }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    } catch {
+      setError("Could not reach that school address. Check the spelling and your connection.");
     } finally {
       setVerifying(false);
     }
   };
 
-  const handleStartOAuth = async () => {
+  const handleStartOAuth = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (launching || verifying || Boolean(oauthStatus)) return;
     setError(null);
     setOAuthError(null);
-    if (!domain.trim()) {
-      setError("Enter your school's Canvas URL first.");
+    const validationError = validateSchoolInput(domain);
+    if (validationError) {
+      setError(validationError);
       return;
     }
     setLaunching(true);
     try {
       const res = await authApi.startMobileOAuth(domain.trim(), platform);
       setVerifyInfo(res);
-      setOAuthStatus("Waiting for sign-in in the school login window...");
-    } catch (e) {
+      setOAuthStatus("Waiting for sign-in in the school login window…");
+    } catch (err) {
       setOAuthStatus(null);
-      setError(e instanceof Error ? e.message : String(e));
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/cancel/i.test(msg)) {
+        setError("Sign-in was cancelled before finishing. You can try again whenever ready.");
+      } else if (/timeout|timed out/i.test(msg)) {
+        setError("Sign-in timed out. Check the school window and try again.");
+      } else {
+        setError(
+          "Could not start school sign-in. Double-check the address or open Trouble signing in? for alternatives."
+        );
+      }
     } finally {
       setLaunching(false);
     }
@@ -127,187 +187,266 @@ export const LoginPage: React.FC = () => {
 
   const handleManualLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (manualLoading) return;
     setError(null);
-    if (!domain.trim() || !manualToken.trim()) {
-      setError("Please enter both your school Canvas URL and access token.");
+    const validationError = validateSchoolInput(domain);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    if (!manualToken.trim()) {
+      setError("Paste your Canvas access token to continue.");
       return;
     }
     setManualLoading(true);
     try {
-      const account = await authApi.loginManualToken(domain.trim(), manualToken.trim());
+      const account = await authApi.loginManualToken(
+        domain.trim(),
+        manualToken.trim()
+      );
       const accounts = await authApi.listAccounts();
       setAccounts(accounts);
       setActiveAccount(account);
       navigate("/");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+    } catch {
+      setError("Could not sign in with that access token. Check your school address and token.");
     } finally {
       setManualLoading(false);
     }
   };
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-canvas-bg px-4 py-8 sm:px-6">
-      <div className="relative w-full max-w-[960px] overflow-hidden rounded-3xl border border-canvas-border bg-canvas-surface shadow-[0_24px_80px_rgb(15_23_42/0.12)] lg:grid lg:grid-cols-[0.9fr_1.1fr]">
-        {/* Header */}
-        <div className="flex flex-col justify-between bg-canvas-sidebar px-7 py-8 text-white sm:px-10 sm:py-10">
-          <div>
-          <div className="mb-8 flex h-12 w-12 items-center justify-center rounded-[15px] bg-canvas-primary text-sm font-bold tracking-tight shadow-[0_8px_20px_rgb(194_65_63/0.28)]">
-            CD
-          </div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-300">Canvas Desktop</p>
-          <h1 className="mt-4 max-w-sm text-3xl font-semibold leading-tight tracking-[-0.03em] sm:text-4xl">Your courses, in one focused workspace.</h1>
-          <p className="mt-4 max-w-sm text-sm leading-6 text-slate-300">
-            Connect to your school Canvas account and keep assignments, grades, messages, and deadlines close at hand.
-          </p>
-          </div>
-          <div className="mt-12 hidden items-center gap-2 text-xs text-slate-400 lg:flex"><span className="h-2 w-2 rounded-full bg-emerald-400" />Secure local session</div>
-        </div>
+    <div className="relative flex h-full flex-col overflow-y-auto bg-[var(--bg-main)] text-canvas-text">
+      <div className="flex items-center justify-end gap-2 px-5 pt-4">
+        {isAddingSchool && activeAccount && (
+          <button
+            type="button"
+            className="linear-ghost-btn bordered"
+            onClick={() => navigate("/settings")}
+          >
+            Back to settings
+          </button>
+        )}
+        <button
+          type="button"
+          className="linear-icon-btn"
+          onClick={() => setTheme(isDark ? "light" : "dark")}
+          title={`Switch to ${isDark ? "light" : "dark"} theme`}
+          aria-label={`Switch to ${isDark ? "light" : "dark"} theme`}
+        >
+          {isDark ? <Sun size={16} /> : <Moon size={16} />}
+        </button>
+      </div>
 
-        <div className="space-y-5 px-7 py-8 sm:px-10 sm:py-10">
-          <div className="mb-7"><h2 className="text-xl font-semibold tracking-tight">Connect your school</h2><p className="mt-1.5 text-sm text-canvas-muted">Use your school's Canvas URL to start.</p></div>
-          {/* School Domain */}
-          <div>
-            <label className="mb-2 block text-xs font-semibold text-canvas-text">
-              School Canvas URL
-            </label>
-            <div className="flex gap-2">
+      <main className="m-auto w-full max-w-[460px] px-6 py-8">
+        <div className="space-y-5 rounded-2xl border border-canvas-border bg-canvas-surface p-7 wrap-anywhere">
+          <div className="flex items-center gap-3">
+            <CanvasMark size={30} />
+            <div>
+              <h1 className="text-[22px] font-bold tracking-[-0.02em] text-canvas-text">
+                {isAddingSchool ? "Add a school" : "Sign in to Canvas"}
+              </h1>
+              <p className="mt-0.5 text-[13.5px] text-canvas-secondary">
+                Enter your university’s Canvas address to see your courses and deadlines.
+              </p>
+            </div>
+          </div>
+
+          {/* Primary Sign-In Form */}
+          <form onSubmit={handleStartOAuth} className="space-y-4">
+            <div>
+              <label
+                htmlFor="school-url"
+                className="mb-1.5 block text-[12px] font-medium text-canvas-secondary"
+              >
+                School Canvas address
+              </label>
               <input
+                id="school-url"
+                inputMode="url"
+                spellCheck={false}
+                autoCapitalize="none"
+                autoComplete="url"
                 value={domain}
                 onChange={(e) => {
                   setDomain(e.target.value);
                   setVerifyInfo(null);
+                  setError(null);
                 }}
-                onKeyDown={(e) => e.key === "Enter" && handleVerify()}
-                placeholder="canvas.ust.hk or school.instructure.com"
-                className="min-w-0 flex-1 rounded-xl border border-canvas-border bg-canvas-bg px-3.5 py-3 text-sm text-canvas-text outline-none transition focus:border-canvas-primary"
+                placeholder="school.instructure.com or canvas.yourschool.edu"
+                className="linear-input w-full py-2"
               />
-              <button
-                type="button"
-                onClick={handleVerify}
-                disabled={verifying}
-                className="rounded-xl border border-canvas-border bg-canvas-surface-alt px-3.5 text-xs font-semibold text-canvas-text transition hover:bg-canvas-border/50 disabled:opacity-60"
+            </div>
+
+            {/* Verification Badge (never expose raw client_id / secrets) */}
+            {verifyInfo?.authorized && (
+              <div
+                role="status"
+                className="flex items-start gap-2.5 rounded-md border border-[var(--status-success-border)] bg-[var(--status-success-bg)] p-3 text-[12px] text-[var(--status-success-text)]"
               >
-                {verifying ? <Loader2 size={15} className="animate-spin" /> : "Check"}
-              </button>
-            </div>
-          </div>
-
-          {/* Mobile Client Profile */}
-          <div>
-            <label className="mb-2 block text-xs font-semibold text-canvas-text">
-              Sign-in profile
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              {(["android", "ios"] as MobilePlatform[]).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => {
-                    setPlatform(p);
-                    setVerifyInfo(null);
-                  }}
-                  className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
-                    platform === p
-                      ? "border-canvas-primary bg-canvas-primary/10 text-canvas-primary"
-                      : "border-canvas-border bg-canvas-bg text-canvas-muted hover:text-canvas-text"
-                    }`}
-                >
-                  <Smartphone size={14} />
-                  <span>{p === "android" ? "Android (candroid)" : "iOS (iCanvas)"}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Verification Badge */}
-          {verifyInfo?.authorized && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-xs text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
-              <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
-              <div>
-                <div className="font-semibold">School verified for Mobile OAuth2</div>
-                <div className="mt-0.5 opacity-80">
-                  {verifyInfo.base_url} • Client ID {verifyInfo.client_id}
+                <CheckCircle2 size={15} className="mt-0.5 shrink-0" />
+                <div>
+                  <div className="font-medium">School verified</div>
+                  {verifyInfo.base_url && (
+                    <div className="mt-0.5 opacity-90">{verifyInfo.base_url}</div>
+                  )}
                 </div>
               </div>
-            </div>
-          )}
-
-          {/* OAuth Status Banner */}
-          {oauthStatus && (
-            <div className="flex items-center gap-2.5 rounded-xl border border-blue-300 bg-blue-50 px-3.5 py-3 text-xs text-blue-900 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200">
-              <Loader2 size={15} className="shrink-0 animate-spin" />
-              <span>{oauthStatus}</span>
-            </div>
-          )}
-
-          {/* Error Banner */}
-          {displayedError && (
-            <div className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-3 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
-              {displayedError}
-            </div>
-          )}
-
-          {/* Primary OAuth CTA */}
-          <button
-            type="button"
-            onClick={handleStartOAuth}
-            disabled={launching || verifying}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-canvas-primary px-4 py-3.5 text-sm font-semibold text-white shadow-[0_8px_20px_rgb(194_65_63/0.2)] transition hover:bg-canvas-primary-hover disabled:opacity-60"
-          >
-            {launching ? (
-              <>
-                <Loader2 size={16} className="animate-spin" />
-                <span>Opening school login window...</span>
-              </>
-            ) : (
-              <>
-                <ShieldCheck size={17} />
-                <span>Sign in with School Account</span>
-              </>
             )}
-          </button>
 
-          <p className="text-center text-[11px] leading-5 text-canvas-muted">
-            Opens your school's official SSO login window. Tokens are stored securely in Windows Credential Manager.
-          </p>
+            {/* OAuth Status Banner */}
+            {oauthStatus && (
+              <div
+                role="status"
+                className="flex items-center gap-2.5 rounded-md border border-canvas-primary/35 bg-[var(--bg-selected)] px-3 py-2.5 text-[12px] text-canvas-text"
+              >
+                <Loader2 size={14} className="shrink-0 animate-spin text-[var(--accent-text)]" />
+                <span>{oauthStatus}</span>
+              </div>
+            )}
 
-          {/* Manual Token Fallback */}
-          <div className="border-t border-canvas-border pt-5">
+            {/* Error Banner */}
+            {displayedError && (
+              <div
+                role="alert"
+                className="rounded-md border border-[var(--status-urgent-border,var(--status-urgent))] bg-[var(--status-urgent-bg,transparent)] px-3 py-2.5 text-[12px] text-[var(--status-urgent-text,var(--status-urgent))]"
+              >
+                {displayedError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={launching || verifying || Boolean(oauthStatus)}
+              className="linear-primary-btn h-10 w-full justify-center text-[13.5px]"
+            >
+              {launching ? (
+                <>
+                  <Loader2 size={15} className="animate-spin" />
+                  <span>Opening school login window…</span>
+                </>
+              ) : (
+                <>
+                  <ShieldCheck size={15} />
+                  <span>Continue with school account</span>
+                </>
+              )}
+            </button>
+
+            <p className="text-center text-[12px] text-canvas-muted">
+              Your school’s sign-in opens in a separate window. Credentials stay on your device.
+            </p>
+          </form>
+
+          {/* Trouble signing in? Disclosure */}
+          <div className="border-t border-canvas-border pt-4">
             <button
               type="button"
+              aria-expanded={showTroubleshoot}
+              onClick={() => setShowTroubleshoot((v) => !v)}
+              className="flex w-full items-center justify-between text-[12px] font-medium text-canvas-muted transition-colors hover:text-canvas-text"
+            >
+              <span className="flex items-center gap-1.5">
+                <HelpCircle size={13} />
+                Trouble signing in?
+              </span>
+              {showTroubleshoot ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
+
+            {showTroubleshoot && (
+              <div className="mt-3 space-y-3 rounded-md border border-canvas-border bg-[var(--bg-surface)] p-3 text-[12px]">
+                <p className="text-canvas-secondary">
+                  If your school rejects the default sign-in, try the alternate
+                  compatibility profile. This only affects how Canvas verifies your
+                  school — not your Windows device.
+                </p>
+                <div className="linear-seg grid w-full grid-cols-2" role="group" aria-label="Compatibility profile">
+                  {(["android", "ios"] as MobilePlatform[]).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      aria-pressed={platform === p}
+                      onClick={() => {
+                        setPlatform(p);
+                        setVerifyInfo(null);
+                      }}
+                      className={`linear-seg-tab h-[30px] justify-center ${
+                        platform === p ? "active" : ""
+                      }`}
+                    >
+                      <Smartphone size={13} />
+                      <span>
+                        {p === "android"
+                          ? "Standard compatibility"
+                          : "Alternate compatibility"}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleVerify}
+                  disabled={verifying || launching}
+                  className="linear-ghost-btn bordered h-8 w-full justify-center"
+                >
+                  {verifying ? (
+                    <>
+                      <Loader2 size={13} className="animate-spin" />
+                      <span>Checking school address…</span>
+                    </>
+                  ) : (
+                    <span>Check school compatibility</span>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Manual Token Fallback */}
+          <div className="border-t border-canvas-border pt-4">
+            <button
+              type="button"
+              aria-expanded={showManual}
               onClick={() => setShowManual(!showManual)}
-                className="flex w-full items-center justify-between text-xs font-medium text-canvas-muted transition hover:text-canvas-text"
+              className="flex w-full items-center justify-between text-[12px] font-medium text-canvas-muted transition-colors hover:text-canvas-text"
             >
               <span className="flex items-center gap-1.5">
                 <KeyRound size={13} />
-                Use Manual Access Token instead
+                Use an access token
               </span>
-              {showManual ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              {showManual ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
             </button>
 
             {showManual && (
-              <form onSubmit={handleManualLogin} className="mt-3 space-y-3">
+              <form onSubmit={handleManualLogin} className="mt-3 space-y-2.5">
+                <p className="text-[12px] leading-relaxed text-canvas-muted">
+                  In Canvas web, go to{" "}
+                  <strong className="font-medium text-canvas-secondary">
+                    Account → Settings → Approved Integrations → + New Access Token
+                  </strong>
+                  .
+                </p>
                 <input
+                  aria-label="Canvas access token"
                   type="password"
                   value={manualToken}
                   onChange={(e) => setManualToken(e.target.value)}
-                  placeholder="Paste Canvas access token (e.g. 2694~...)"
-                  className="w-full rounded-xl border border-canvas-border bg-canvas-bg px-3.5 py-2.5 text-sm outline-none transition focus:border-canvas-primary"
+                  placeholder="Paste Canvas access token"
+                  className="linear-input w-full py-2"
                 />
                 <button
                   type="submit"
                   disabled={manualLoading}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-canvas-border bg-canvas-surface-alt px-4 py-2.5 text-xs font-semibold transition hover:bg-canvas-border/50 disabled:opacity-60"
+                  className="linear-ghost-btn bordered h-8 w-full justify-center"
                 >
-                  {manualLoading && <Loader2 size={14} className="animate-spin" />}
-                  Connect with Token
+                  {manualLoading && <Loader2 size={13} className="animate-spin" />}
+                  <span>{manualLoading ? "Connecting…" : "Connect with token"}</span>
                 </button>
               </form>
             )}
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 };

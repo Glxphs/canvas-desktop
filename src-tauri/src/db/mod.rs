@@ -1,3 +1,5 @@
+pub mod file_index;
+
 use crate::error::AppError;
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -124,6 +126,21 @@ pub struct InboxSnapshot {
     pub workflow_state: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SiteCredentialSummary {
+    pub host: String,
+    pub username: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct SiteCredential {
+    pub host: String,
+    pub username: String,
+    pub password: String,
+    pub updated_at: String,
+}
+
 pub struct Database {
     conn: Mutex<Connection>,
 }
@@ -225,8 +242,15 @@ impl Database {
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS site_credentials (
+                host TEXT PRIMARY KEY,
+                username TEXT NOT NULL,
+                password TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
             ",
         )?;
+        conn.execute_batch(file_index::SCHEMA)?;
         Ok(())
     }
 
@@ -336,6 +360,7 @@ impl Database {
         conn.execute("DELETE FROM assignment_snapshots WHERE account_id = ?1", params![account_id])?;
         conn.execute("DELETE FROM inbox_snapshots WHERE account_id = ?1", params![account_id])?;
         conn.execute("DELETE FROM sync_meta WHERE account_id = ?1", params![account_id])?;
+        file_index::delete_account_files(&conn, account_id)?;
         // Promote another account if none active
         let has_active: i64 = conn.query_row(
             "SELECT COUNT(*) FROM accounts WHERE is_active = 1",
@@ -452,10 +477,12 @@ impl Database {
                             .clone()
                             .or_else(|| item.score.map(|s| format!("{s}")))
                             .unwrap_or_else(|| "Updated".into());
-                        let body = if let Some(s) = item.score {
-                            format!("{} — {} (score: {})", item.assignment_name, grade_display, s)
-                        } else {
-                            format!("{} — {}", item.assignment_name, grade_display)
+                        let body = match item.score {
+                            // "85 (score: 85)" says the same thing twice
+                            Some(s) if grade_display.parse() != Ok(s) => {
+                                format!("{} — {} (score: {})", item.assignment_name, grade_display, s)
+                            }
+                            _ => format!("{} — {}", item.assignment_name, grade_display),
                         };
                         notifications.push(NotificationItem {
                             id: Uuid::new_v4().to_string(),
@@ -805,6 +832,93 @@ impl Database {
         conn.execute("DELETE FROM notifications WHERE account_id = ?1", params![account_id])?;
         Ok(())
     }
+
+    // ---------------- External Site Credentials ----------------
+
+    pub fn upsert_site_credential(
+        &self,
+        host: &str,
+        username: &str,
+        password: &str,
+    ) -> Result<SiteCredentialSummary, AppError> {
+        let normalized_host = host.trim().to_ascii_lowercase();
+        let updated_at = Utc::now().to_rfc3339();
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::Other("DB mutex poisoned".into()))?;
+        conn.execute(
+            "INSERT INTO site_credentials (host, username, password, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(host) DO UPDATE SET
+               username = excluded.username,
+               password = excluded.password,
+               updated_at = excluded.updated_at",
+            params![normalized_host, username.trim(), password, updated_at],
+        )?;
+        Ok(SiteCredentialSummary {
+            host: normalized_host,
+            username: username.trim().to_string(),
+            updated_at,
+        })
+    }
+
+    pub fn get_site_credential(&self, host: &str) -> Result<Option<SiteCredential>, AppError> {
+        let normalized_host = host.trim().to_ascii_lowercase();
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::Other("DB mutex poisoned".into()))?;
+        let mut stmt = conn.prepare(
+            "SELECT host, username, password, updated_at FROM site_credentials WHERE host = ?1",
+        )?;
+        let row = stmt
+            .query_row(params![normalized_host], |r| {
+                Ok(SiteCredential {
+                    host: r.get(0)?,
+                    username: r.get(1)?,
+                    password: r.get(2)?,
+                    updated_at: r.get(3)?,
+                })
+            })
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn list_site_credentials(&self) -> Result<Vec<SiteCredentialSummary>, AppError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::Other("DB mutex poisoned".into()))?;
+        let mut stmt = conn.prepare(
+            "SELECT host, username, updated_at FROM site_credentials ORDER BY host ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(SiteCredentialSummary {
+                host: r.get(0)?,
+                username: r.get(1)?,
+                updated_at: r.get(2)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_site_credential(&self, host: &str) -> Result<(), AppError> {
+        let normalized_host = host.trim().to_ascii_lowercase();
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::Other("DB mutex poisoned".into()))?;
+        conn.execute(
+            "DELETE FROM site_credentials WHERE host = ?1",
+            params![normalized_host],
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -845,7 +959,7 @@ mod tests {
         let n3 = db.diff_and_store_submissions("acc1", &updated, true).unwrap();
         assert_eq!(n3.len(), 1);
         assert_eq!(n3[0].category, "grades");
-        assert!(n3[0].body.contains("95"));
+        assert_eq!(n3[0].body, "Lab 1 — A (score: 95)");
 
         // New comment only -> emits feedback notification
         let commented = vec![SubmissionSnapshot {
@@ -950,5 +1064,55 @@ mod tests {
         let res = db.diff_and_store_inbox("acc1", &updated, true).unwrap();
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].category, "inbox");
+    }
+
+    #[test]
+    fn site_credentials_crud_normalizes_host() {
+        let db = Database::open_in_memory().unwrap();
+        let saved = db
+            .upsert_site_credential("Course.CSE.UST.HK", "alice", "secret123")
+            .unwrap();
+        assert_eq!(saved.host, "course.cse.ust.hk");
+        assert_eq!(saved.username, "alice");
+
+        let fetched = db.get_site_credential("course.cse.ust.hk").unwrap().unwrap();
+        assert_eq!(fetched.username, "alice");
+        assert_eq!(fetched.password, "secret123");
+
+        let list = db.list_site_credentials().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].host, "course.cse.ust.hk");
+
+        db.delete_site_credential("COURSE.CSE.UST.HK").unwrap();
+        assert!(db.get_site_credential("course.cse.ust.hk").unwrap().is_none());
+    }
+
+    #[test]
+    fn clear_notifications_only_affects_target_account() {
+        let db = Database::open_in_memory().unwrap();
+        let a1 = vec![AnnouncementSnapshot {
+            course_id: 1,
+            topic_id: 10,
+            title: "Acc1 Notice".into(),
+            course_name: "CS 101".into(),
+            posted_at: Some("2026-04-01T10:00:00Z".into()),
+        }];
+        let a2 = vec![AnnouncementSnapshot {
+            course_id: 1,
+            topic_id: 10,
+            title: "Acc2 Notice".into(),
+            course_name: "CS 101".into(),
+            posted_at: Some("2026-04-01T10:00:00Z".into()),
+        }];
+        let n1 = db.diff_and_store_announcements("acc1", &a1, true).unwrap();
+        let n2 = db.diff_and_store_announcements("acc2", &a2, true).unwrap();
+        db.insert_notifications(&n1).unwrap();
+        db.insert_notifications(&n2).unwrap();
+        assert_eq!(db.get_notifications("acc1", 50).unwrap().len(), 1);
+        assert_eq!(db.get_notifications("acc2", 50).unwrap().len(), 1);
+
+        db.clear_notifications("acc1").unwrap();
+        assert!(db.get_notifications("acc1", 50).unwrap().is_empty());
+        assert_eq!(db.get_notifications("acc2", 50).unwrap().len(), 1);
     }
 }

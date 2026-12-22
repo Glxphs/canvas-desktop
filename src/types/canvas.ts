@@ -138,6 +138,11 @@ export interface CanvasModuleItem {
     min_score?: number;
     completed?: boolean;
   };
+  content_details?: {
+    due_at?: string | null;
+    points_possible?: number | null;
+    locked_for_user?: boolean;
+  };
 }
 
 export interface CanvasModule {
@@ -195,6 +200,7 @@ export interface CanvasSubmission {
   entered_score?: number | null;
   submitted_at?: string | null;
   graded_at?: string | null;
+  posted_at?: string | null;
   workflow_state: "submitted" | "unsubmitted" | "graded" | "pending_review" | string;
   late?: boolean;
   missing?: boolean;
@@ -205,7 +211,33 @@ export interface CanvasSubmission {
   attachments?: CanvasFile[];
   submission_comments?: SubmissionComment[];
   rubric_assessment?: Record<string, RubricAssessmentEntry>;
+  submission_history?: Array<{
+    id?: number;
+    attempt?: number | null;
+    score?: number | null;
+    submitted_at?: string | null;
+    submission_data?: QuizSubmissionDataItem[];
+  }>;
   assignment?: CanvasAssignment;
+}
+
+export interface QuizSubmissionDataItem {
+  question_id: number;
+  answer_id?: number | string | null;
+  text?: string | null;
+  points?: number | null;
+  correct?: boolean | "partial" | "defined" | string;
+  more_comments?: string | null;
+  [key: string]: unknown;
+}
+
+export interface ScoreStatistics {
+  min?: number | null;
+  max?: number | null;
+  mean?: number | null;
+  upper_q?: number | null;
+  median?: number | null;
+  lower_q?: number | null;
 }
 
 export interface CanvasAssignment {
@@ -229,6 +261,7 @@ export interface CanvasAssignment {
   omit_from_final_grade?: boolean;
   rubric?: RubricCriterion[];
   submission?: CanvasSubmission;
+  score_statistics?: ScoreStatistics | null;
   quiz_id?: number;
   has_submitted_submissions?: boolean;
   is_quiz_assignment?: boolean;
@@ -256,6 +289,12 @@ export interface CanvasQuiz {
   html_url: string;
   description?: string | null;
   quiz_type: "practice_quiz" | "assignment" | "graded_survey" | "survey" | string;
+  assignment_id?: number | null;
+  published?: boolean;
+  hide_results?: "always" | "until_after_last_attempt" | null;
+  show_correct_answers?: boolean;
+  show_correct_answers_at?: string | null;
+  hide_correct_answers_at?: string | null;
   time_limit?: number | null;
   allowed_attempts: number;
   question_count: number;
@@ -264,15 +303,20 @@ export interface CanvasQuiz {
   unlock_at?: string | null;
   lock_at?: string | null;
   access_code?: string | null;
+  has_access_code?: boolean;
   locked_for_user?: boolean;
   lock_explanation?: string;
   cant_go_back?: boolean;
+  one_question_at_a_time?: boolean;
+  ip_filter?: string | null;
+  require_lockdown_browser?: boolean;
 }
 
 export interface QuizSubmission {
   id: number;
   quiz_id: number;
   user_id: number;
+  submission_id?: number;
   attempt: number;
   started_at?: string;
   finished_at?: string;
@@ -281,14 +325,23 @@ export interface QuizSubmission {
   attempts_left: number;
   score?: number | null;
   kept_score?: number | null;
+  quiz_points_possible?: number | null;
   validation_token?: string;
   workflow_state: string;
+  html_url?: string;
+  result_url?: string;
 }
 
 export interface QuizQuestionAnswer {
   id: number;
   text: string;
   html?: string;
+  weight?: number;
+  comments?: string;
+  comments_html?: string;
+  right?: string;
+  left?: string;
+  blank_id?: string;
 }
 
 export interface QuizQuestion {
@@ -300,6 +353,13 @@ export interface QuizQuestion {
   question_text: string;
   points_possible: number;
   answers?: QuizQuestionAnswer[];
+  answer?: unknown;
+  correct?: boolean | "partial" | "defined" | string;
+  points?: number | null;
+  score?: number | null;
+  correct_comments?: string;
+  incorrect_comments?: string;
+  neutral_comments?: string;
 }
 
 export interface CanvasDiscussionTopic {
@@ -372,6 +432,25 @@ export interface CanvasFile {
   mime_class?: string;
   thumbnail_url?: string | null;
   locked_for_user?: boolean;
+  /** True when this file comes from a linked external course website rather than Canvas. */
+  is_external?: boolean;
+}
+
+export interface SiteCredentialSummary {
+  host: string;
+  username: string;
+  updated_at: string;
+}
+
+export interface ExternalPageResponse {
+  status: number;
+  auth_required: boolean;
+  realm: string | null;
+  host: string;
+  final_url: string;
+  content_type: string;
+  is_html: boolean;
+  html: string;
 }
 
 export interface CanvasPage {

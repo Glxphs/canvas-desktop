@@ -1,7 +1,7 @@
 use crate::auth::AuthManager;
 use crate::error::AppError;
 use futures_util::StreamExt;
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, LINK, LOCATION};
+use reqwest::header::{ACCEPT_RANGES, AUTHORIZATION, CONTENT_RANGE, CONTENT_TYPE, LINK, LOCATION, RANGE};
 use reqwest::{Method, Response};
 use serde::Serialize;
 use serde_json::Value;
@@ -40,6 +40,49 @@ pub fn parse_next_link(link_header: &str) -> Option<String> {
 pub struct CanvasClient {
     pub http: reqwest::Client,
     pub auth: Arc<AuthManager>,
+}
+
+const MEDIA_RANGE_CHUNK_BYTES: u64 = 2 * 1024 * 1024; // 2 MiB per Range chunk for instant MP4 startup & seeking
+
+pub struct MediaProxyResponse {
+    pub status: u16,
+    pub bytes: Vec<u8>,
+    pub content_type: String,
+    pub content_range: Option<String>,
+    pub accept_ranges: Option<String>,
+}
+
+/// Caps open-ended or oversized `Range: bytes=...` headers to a bounded chunk so Tauri's
+/// custom URI scheme protocol can return `206 Partial Content` in milliseconds instead of
+/// buffering an entire multi-hundred-MB MP4 file into memory before frame 1.
+pub fn clamp_range_header(raw_range: &str, max_chunk: u64) -> String {
+    let trimmed = raw_range.trim();
+    let Some(spec) = trimmed
+        .strip_prefix("bytes=")
+        .or_else(|| trimmed.strip_prefix("BYTES="))
+    else {
+        return trimmed.to_string();
+    };
+    // Multiple ranges (comma-separated) or suffix ranges (`-500`) pass through verbatim.
+    if spec.contains(',') || spec.starts_with('-') {
+        return trimmed.to_string();
+    }
+    let Some((start_str, end_str)) = spec.split_once('-') else {
+        return trimmed.to_string();
+    };
+    let Ok(start) = start_str.trim().parse::<u64>() else {
+        return trimmed.to_string();
+    };
+    let max_end = start.saturating_add(max_chunk.saturating_sub(1));
+    if end_str.trim().is_empty() {
+        return format!("bytes={start}-{max_end}");
+    }
+    if let Ok(end) = end_str.trim().parse::<u64>() {
+        if end >= start && end.saturating_sub(start).saturating_add(1) > max_chunk {
+            return format!("bytes={start}-{max_end}");
+        }
+    }
+    trimmed.to_string()
 }
 
 impl CanvasClient {
@@ -334,7 +377,10 @@ impl CanvasClient {
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
 
-        let upload_resp = no_redir_client.post(&upload_url).multipart(form).send().await?;
+        let upload_resp = crate::transfers::race(progress_id, async {
+            Ok(no_redir_client.post(&upload_url).multipart(form).send().await?)
+        })
+        .await?;
         let status = upload_resp.status();
 
         let _ = app.emit(
@@ -422,37 +468,50 @@ impl CanvasClient {
         dest_path: &str,
         progress_id: &str,
     ) -> Result<String, AppError> {
-        let (account, _) = self.auth.get_active_credentials()?;
-        let url = self.build_url(&account.base_url, file_url, None)?;
-        let resp = self
-            .send_with_auth_for_account(&account.id, Method::GET, &url, None)
-            .await?;
-        if !resp.status().is_success() {
-            return Err(AppError::Api {
-                status: resp.status().as_u16(),
-                message: format!("Failed to download file: HTTP {}", resp.status()),
-            });
-        }
-        let total = resp.content_length();
-        let mut stream = resp.bytes_stream();
-        let mut file = tokio::fs::File::create(dest_path).await?;
-        let mut downloaded: u64 = 0;
+        let downloaded = crate::transfers::race(progress_id, async {
+            let (account, _) = self.auth.get_active_credentials()?;
+            let url = self.build_url(&account.base_url, file_url, None)?;
+            let resp = self
+                .send_with_auth_for_account(&account.id, Method::GET, &url, None)
+                .await?;
+            if !resp.status().is_success() {
+                return Err(AppError::Api {
+                    status: resp.status().as_u16(),
+                    message: format!("Failed to download file: HTTP {}", resp.status()),
+                });
+            }
+            let total = resp.content_length();
+            let mut stream = resp.bytes_stream();
+            let mut file = tokio::fs::File::create(dest_path).await?;
+            let mut downloaded: u64 = 0;
 
-        while let Some(chunk) = stream.next().await {
-            let data = chunk?;
-            file.write_all(&data).await?;
-            downloaded += data.len() as u64;
-            let _ = app.emit(
-                "download:progress",
-                TransferProgress {
-                    id: progress_id.to_string(),
-                    bytes: downloaded,
-                    total,
-                    stage: "downloading".into(),
-                },
-            );
-        }
-        file.flush().await?;
+            while let Some(chunk) = stream.next().await {
+                let data = chunk?;
+                file.write_all(&data).await?;
+                downloaded += data.len() as u64;
+                let _ = app.emit(
+                    "download:progress",
+                    TransferProgress {
+                        id: progress_id.to_string(),
+                        bytes: downloaded,
+                        total,
+                        stage: "downloading".into(),
+                    },
+                );
+            }
+            file.flush().await?;
+            Ok(downloaded)
+        })
+        .await;
+        let downloaded = match downloaded {
+            Ok(n) => n,
+            Err(e) => {
+                if crate::transfers::is_stopped_error(&e) {
+                    let _ = tokio::fs::remove_file(dest_path).await;
+                }
+                return Err(e);
+            }
+        };
         let _ = app.emit(
             "download:progress",
             TransferProgress {
@@ -465,7 +524,11 @@ impl CanvasClient {
         Ok(dest_path.to_string())
     }
 
-    pub async fn fetch_raw_authenticated(&self, target_url: &str) -> Result<(Vec<u8>, String), AppError> {
+    pub async fn fetch_raw_authenticated(
+        &self,
+        target_url: &str,
+        range_header: Option<&str>,
+    ) -> Result<MediaProxyResponse, AppError> {
         let (account, secrets) = self.auth.get_active_credentials()?;
         let url = self.build_url(&account.base_url, target_url, None)?;
 
@@ -476,11 +539,17 @@ impl CanvasClient {
         if same_origin {
             req = req.bearer_auth(&secrets.access_token);
         }
+        if let Some(range) = range_header {
+            let clamped = clamp_range_header(range, MEDIA_RANGE_CHUNK_BYTES);
+            req = req.header(RANGE, clamped);
+        }
+
         let resp = req.send().await?;
-        if !resp.status().is_success() {
+        let status = resp.status();
+        if !status.is_success() && status != reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
             return Err(AppError::Api {
-                status: resp.status().as_u16(),
-                message: format!("Media proxy failed: HTTP {}", resp.status()),
+                status: status.as_u16(),
+                message: format!("Media proxy failed: HTTP {}", status),
             });
         }
         let content_type = resp
@@ -489,8 +558,25 @@ impl CanvasClient {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("application/octet-stream")
             .to_string();
+        let content_range = resp
+            .headers()
+            .get(CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string());
+        let accept_ranges = resp
+            .headers()
+            .get(ACCEPT_RANGES)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string())
+            .or_else(|| Some("bytes".to_string()));
         let bytes = resp.bytes().await?.to_vec();
-        Ok((bytes, content_type))
+        Ok(MediaProxyResponse {
+            status: status.as_u16(),
+            bytes,
+            content_type,
+            content_range,
+            accept_ranges,
+        })
     }
 }
 
@@ -520,5 +606,15 @@ mod tests {
         assert!(CanvasClient::is_same_canvas_origin(base, &same));
         assert!(!CanvasClient::is_same_canvas_origin(base, &signed));
         assert!(!CanvasClient::is_same_canvas_origin(base, &different_port));
+    }
+
+    #[test]
+    fn clamps_open_and_oversized_range_headers() {
+        let chunk = 1024;
+        assert_eq!(clamp_range_header("bytes=0-", chunk), "bytes=0-1023");
+        assert_eq!(clamp_range_header("bytes=2048-", chunk), "bytes=2048-3071");
+        assert_eq!(clamp_range_header("bytes=0-500", chunk), "bytes=0-500");
+        assert_eq!(clamp_range_header("bytes=0-999999", chunk), "bytes=0-1023");
+        assert_eq!(clamp_range_header("bytes=-4096", chunk), "bytes=-4096");
     }
 }
